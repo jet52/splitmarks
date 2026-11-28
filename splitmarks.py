@@ -260,6 +260,7 @@ def split_pdf(
     dry_run: bool = False,
     match: str | None = None,
     no_clobber: bool = False,
+    created: list[Path] | None = None,
 ) -> int:
     """
     Split a PDF at top-level bookmarks into separate files.
@@ -270,6 +271,10 @@ def split_pdf(
         no_clobber: If True, prepend 8-digit case number to output files that don't
             already contain one. Uses number from input filename, or starts at 00000000
             and increments until finding an unused filename.
+        created: If given, the path of each file actually written is appended
+            to it (nothing is appended in dry-run mode). Lets the caller act
+            on this run's output without re-reading the output directory,
+            which may hold other PDFs.
 
     Returns the number of files created (or would be created in dry-run mode).
     """
@@ -440,11 +445,13 @@ def split_pdf(
 
             # Remove unreferenced objects (images/fonts from other sections).
             # compress_identical_objects was added in pypdf 4.0; skip it on
-            # older versions rather than crashing.
+            # older versions rather than crashing. Called with no arguments:
+            # both removals are on by default in every version that has the
+            # method, and pypdf 7.0 renamed the keywords (remove_identicals
+            # -> remove_duplicates, remove_orphans -> remove_unreferenced)
+            # and raises DeprecationError on the old names.
             if hasattr(writer, "compress_identical_objects"):
-                writer.compress_identical_objects(
-                    remove_identicals=True, remove_orphans=True
-                )
+                writer.compress_identical_objects()
 
             try:
                 with open(output_path, "wb") as f:
@@ -458,6 +465,9 @@ def split_pdf(
             except OSError as e:
                 print(f"Error: Failed to write {output_path}: {e}", file=sys.stderr)
                 sys.exit(1)
+
+            if created is not None:
+                created.append(output_path)
 
         files_created += 1
 
@@ -568,14 +578,20 @@ def check_text_layers(
     directory: Path,
     min_chars_per_page: int = 50,
     verbose: bool = False,
+    paths: list[Path] | None = None,
 ) -> list[dict]:
-    """Check all PDFs in a directory for extractable text layers.
+    """Check PDFs for extractable text layers.
+
+    With ``paths``, checks exactly those files: the ones a split just wrote.
+    Without it, checks every PDF in ``directory``, which with ``-o .`` (or any
+    directory that already held PDFs) includes files the run did not create.
 
     Returns a list of result dicts (see :func:`check_text_layer`).
     Prints warnings to stderr for files that appear image-scanned.
     """
     results = []
-    for pdf_path in sorted(directory.glob("*.pdf")):
+    targets = directory.glob("*.pdf") if paths is None else paths
+    for pdf_path in sorted(targets):
         result = check_text_layer(pdf_path, min_chars_per_page)
         results.append(result)
         if not result["has_text"]:
@@ -672,6 +688,7 @@ def main() -> None:
         sys.exit(1)
 
     # Run the split
+    created: list[Path] = []
     count = split_pdf(
         input_path=args.input_pdf,
         output_dir=args.output_dir,
@@ -679,6 +696,7 @@ def main() -> None:
         dry_run=args.dry_run,
         match=args.match,
         no_clobber=args.no_clobber,
+        created=created,
     )
 
     # Summary
@@ -689,7 +707,7 @@ def main() -> None:
     if args.check_text and not args.dry_run and count > 0:
         print()
         results = check_text_layers(
-            args.output_dir, verbose=args.verbose >= 1
+            args.output_dir, verbose=args.verbose >= 1, paths=created
         )
         scanned = [r for r in results if not r["has_text"]]
         if scanned:
