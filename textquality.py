@@ -328,6 +328,13 @@ _LABEL = {
 
 
 def main() -> int:
+    # A Windows console (cp1252) cannot encode "\u2192" and similar marks;
+    # print a replacement character rather than die partway through a run.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(
         prog="textquality",
         description="Classify a PDF's text layer as ok / image-only / corrupt.")
@@ -363,7 +370,7 @@ def main() -> int:
         print(f"{_LABEL[r['state']]:<11} {name}")
         print(f"            quality {r['quality']:.2f} · {r['reason']}")
         if needs:
-            print(f"            → ocrmypdf {' '.join(r['ocr_args'])} "
+            print(f"            -> ocrmypdf {' '.join(r['ocr_args'])} "
                   f"'{name}' '{Path(name).stem}.ocr.pdf'")
     return 1 if any(r["state"] == STATE_CORRUPT for r in results) else 0
 
